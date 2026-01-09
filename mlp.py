@@ -1,68 +1,141 @@
 import pandas as pd
-from sklearn.preprocessing import StandardScaler
 import numpy as np
-import matplotlib.pyplot as plt
-import seaborn as sns
-import random
+from sklearn.preprocessing import StandardScaler
 
+# ======================
+# Dense Layer
+# ======================
 class DenseLayer:
     def __init__(self, n_inputs, n_neurons):
         self.weights = np.random.uniform(-0.5, 0.5, (n_neurons, n_inputs))
         self.biases = np.zeros(n_neurons)
 
-
-def softmax(Z):
-    """
-    Z : shape (n_samples, n_classes)
-    retourne : probabilités (n_samples, n_classes)
-    """
-    # stabilité numérique
-    Z = Z - np.max(Z, axis=1, keepdims=True)
-
-    exp_Z = np.exp(Z)
-    return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
+        # Pour backprop
+        self.Z = None
+        self.A = None
+        self.dW = None
+        self.db = None
 
 
+# ======================
+# Activations
+# ======================
 def sigmoid(z):
-    z = np.asarray(z)
     z = np.clip(z, -500, 500)
     return 1 / (1 + np.exp(-z))
 
 
-def forward(X, layer):
-    Z = X @ layer.weights.T + layer.biases
-    A = sigmoid(Z)
-    return A
+def softmax(Z):
+    Z = Z - np.max(Z, axis=1, keepdims=True)
+    exp_Z = np.exp(Z)
+    return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
 
+
+# ======================
+# Loss
+# ======================
+def cross_entropy(y_true, y_pred):
+    eps = 1e-15
+    y_pred = np.clip(y_pred, eps, 1 - eps)
+    return -np.mean(np.sum(y_true * np.log(y_pred), axis=1))
+
+
+def one_hot(y, n_classes):
+    onehot = np.zeros((len(y), n_classes))
+    onehot[np.arange(len(y)), y] = 1
+    return onehot
+
+
+# ======================
+# LOAD DATA (TON DATASET)
+# ======================
 df = pd.read_csv("data.csv", header=None)
 df = df.sample(frac=1, random_state=42).reset_index(drop=True)
-split_index = int(0.8 * len(df))
-train_df = df[:split_index]
-X = train_df.drop(1, axis=1)
+
+X = df.drop(1, axis=1)
+y = df[1].map({'B': 0, 'M': 1})
+
 scaler = StandardScaler()
 X = scaler.fit_transform(X)
-y = train_df[1]
-weights = np.zeros(X.shape[1])
-input_size = 31
-hidden_sizes = [24, 24]
-output_size = 2
-layers = []
 
-prev_size = input_size
-for size in hidden_sizes:
-    layers.append(DenseLayer(prev_size, size))
-    prev_size = size
+y_onehot = one_hot(y, 2)
 
-# couche de sortie
-layers.append(DenseLayer(prev_size, output_size))
-tmp = X
+# ======================
+# Architecture
+# ======================
+layers = [
+    DenseLayer(31, 24),
+    DenseLayer(24, 24),
+    DenseLayer(24, 2)
+]
+
+# ======================
+# 1️ FORWARD
+# ======================
+A = X
+
+for i, layer in enumerate(layers):
+    Z = A @ layer.weights.T + layer.biases
+    layer.Z = Z
+
+    if i == len(layers) - 1:
+        A = Z
+    else:
+        A = sigmoid(Z)
+
+    layer.A = A
+
+y_pred = softmax(A)
+
+print("Loss BEFORE backprop:", cross_entropy(y_onehot, y_pred))
+
+# ======================
+# 2️ BACKPROP (UNE SEULE FOIS)
+# ======================
+lr = 0.01
+m = X.shape[0]
+
+# ---- Output layer
+delta = (y_pred - y_onehot) / m
+
+last = layers[-1]
+prev_A = layers[-2].A
+
+last.dW = delta.T @ prev_A
+last.db = np.sum(delta, axis=0)
+
+# ---- Hidden layers
+for i in reversed(range(len(layers) - 1)):
+    layer = layers[i]
+
+    if i == 0:
+        prev_A = X
+    else:
+        prev_A = layers[i - 1].A
+
+    delta = (delta @ layers[i + 1].weights) * (layer.A * (1 - layer.A))
+
+    layer.dW = delta.T @ prev_A
+    layer.db = np.sum(delta, axis=0)
+
+# ======================
+# 3️ UPDATE DES POIDS
+# ======================
 for layer in layers:
-    tmp = forward(tmp, layer)
-y = softmax(tmp)
-print(y)
+    layer.weights -= lr * layer.dW
+    layer.biases -= lr * layer.db
 
-        
+# ======================
+# 4️ FORWARD APRÈS UPDATE
+# ======================
+A = X
+for i, layer in enumerate(layers):
+    Z = A @ layer.weights.T + layer.biases
+    if i == len(layers) - 1:
+        A = Z
+    else:
+        A = sigmoid(Z)
 
+y_pred_after = softmax(A)
 
-
-
+print("Loss AFTER backprop :", cross_entropy(y_onehot, y_pred_after))
