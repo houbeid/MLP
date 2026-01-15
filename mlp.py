@@ -2,28 +2,22 @@ import pandas as pd
 import numpy as np
 from sklearn.preprocessing import StandardScaler
 
-# ======================
-# Dense Layer
-# ======================
+# ----------------
+# Classes et fonctions
+# ----------------
 class DenseLayer:
     def __init__(self, n_inputs, n_neurons):
-        self.weights = np.random.uniform(-0.5, 0.5, (n_neurons, n_inputs))
+        self.weights = np.random.randn(n_neurons, n_inputs) * 0.01
         self.biases = np.zeros(n_neurons)
 
-        # Pour backprop
         self.Z = None
         self.A = None
         self.dW = None
         self.db = None
 
-
-# ======================
-# Activations
-# ======================
-def sigmoid(z):
-    z = np.clip(z, -500, 500)
-    return 1 / (1 + np.exp(-z))
-
+def sigmoid(Z):
+    Z = np.clip(Z, -500, 500)
+    return 1 / (1 + np.exp(-Z))
 
 def softmax(Z):
     Z = Z - np.max(Z, axis=1, keepdims=True)
@@ -31,111 +25,148 @@ def softmax(Z):
     return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
 
 
-# ======================
-# Loss
-# ======================
 def cross_entropy(y_true, y_pred):
     eps = 1e-15
     y_pred = np.clip(y_pred, eps, 1 - eps)
     return -np.mean(np.sum(y_true * np.log(y_pred), axis=1))
 
-
-def one_hot(y, n_classes):
-    onehot = np.zeros((len(y), n_classes))
+def one_hot(y, num_classes):
+    y = np.array(y, dtype=int)
+    onehot = np.zeros((len(y), num_classes))
     onehot[np.arange(len(y)), y] = 1
     return onehot
 
 
-# ======================
-# LOAD DATA (TON DATASET)
-# ======================
+# ----------------
+# Chargement et preprocessing
+# ----------------
 df = pd.read_csv("data.csv", header=None)
 df = df.sample(frac=1, random_state=42).reset_index(drop=True)
 
-X = df.drop(1, axis=1)
-y = df[1].map({'B': 0, 'M': 1})
+split = int(0.8 * len(df))
+train_df = df[:split]
+valid_df = df[split:]
+
+X_train = train_df.drop(1, axis=1).values
+y_train = train_df[1].map({'B': 0, 'M': 1}).values
+
+X_valid = valid_df.drop(1, axis=1).values
+y_valid = valid_df[1].map({'B': 0, 'M': 1}).values
 
 scaler = StandardScaler()
-X = scaler.fit_transform(X)
+X_train = scaler.fit_transform(X_train)
+X_valid = scaler.transform(X_valid)
 
-y_onehot = one_hot(y, 2)
+y_train_oh = one_hot(y_train, 2)
+y_valid_oh = one_hot(y_valid, 2)
 
-# ======================
-# Architecture
-# ======================
-layers = [
-    DenseLayer(31, 24),
-    DenseLayer(24, 24),
-    DenseLayer(24, 2)
-]
+# ----------------
+# Création du MLP
+# ----------------
+input_size = 31
+hidden_sizes = [24, 24]
+output_size = 2
 
-# ======================
-# 1️ FORWARD
-# ======================
-A = X
+layers = []
+prev_size = input_size
+for size in hidden_sizes:
+    layers.append(DenseLayer(prev_size, size))
+    prev_size = size
+layers.append(DenseLayer(prev_size, output_size))
 
-for i, layer in enumerate(layers):
-    Z = A @ layer.weights.T + layer.biases
-    layer.Z = Z
+# ----------------
+# Training
+# ----------------
+lr = 0.1
+epochs = 10000
+target_acc = 0.99
 
-    if i == len(layers) - 1:
-        A = Z
-    else:
-        A = sigmoid(Z)
+best_val_loss = float("inf")
+patience = 20
+patience_count = 0
 
-    layer.A = A
+m = X_train.shape[0]
 
-y_pred = softmax(A)
+for epoch in range(epochs):
 
-print("Loss BEFORE backprop:", cross_entropy(y_onehot, y_pred))
+    # ======================
+    # FORWARD TRAIN
+    # ======================
+    A = X_train
+    for i, layer in enumerate(layers):
+        Z = A @ layer.weights.T + layer.biases
+        layer.Z = Z
 
-# ======================
-# 2️ BACKPROP (UNE SEULE FOIS)
-# ======================
-lr = 0.01
-m = X.shape[0]
+        if i == len(layers) - 1:
+            A = Z
+        else:
+            A = sigmoid(Z)
 
-# ---- Output layer
-delta = (y_pred - y_onehot) / m
+        layer.A = A
 
-last = layers[-1]
-prev_A = layers[-2].A
+    y_pred = softmax(A)
 
-last.dW = delta.T @ prev_A
-last.db = np.sum(delta, axis=0)
+    # ======================
+    # METRICS TRAIN
+    # ======================
+    train_loss = cross_entropy(y_train_oh, y_pred)
+    train_acc = np.mean(np.argmax(y_pred, axis=1) == y_train)
 
-# ---- Hidden layers
-for i in reversed(range(len(layers) - 1)):
-    layer = layers[i]
+    # ======================
+    # FORWARD VALIDATION
+    # ======================
+    A_val = X_valid
+    for i, layer in enumerate(layers):
+        Z_val = A_val @ layer.weights.T + layer.biases
+        if i == len(layers) - 1:
+            A_val = Z_val
+        else:
+            A_val = sigmoid(Z_val)
 
-    if i == 0:
-        prev_A = X
-    else:
-        prev_A = layers[i - 1].A
+    y_val_pred = softmax(A_val)
 
-    delta = (delta @ layers[i + 1].weights) * (layer.A * (1 - layer.A))
+    val_loss = cross_entropy(y_valid_oh, y_val_pred)
+    val_acc = np.mean(np.argmax(y_val_pred, axis=1) == y_valid)
 
-    layer.dW = delta.T @ prev_A
-    layer.db = np.sum(delta, axis=0)
+    # ======================
+    # LOG
+    # ======================
+    if epoch % 100 == 0:
+        print(
+            f"Epoch {epoch} | "
+            f"loss={train_loss:.4f} acc={train_acc:.2%} | "
+            f"val_loss={val_loss:.4f} val_acc={val_acc:.2%}"
+        )
 
-# ======================
-# 3️ UPDATE DES POIDS
-# ======================
-for layer in layers:
-    layer.weights -= lr * layer.dW
-    layer.biases -= lr * layer.db
+    if train_acc >= target_acc and val_acc >= 0.95:
+        print("Target accuracy reached")
+        break
 
-# ======================
-# 4️ FORWARD APRÈS UPDATE
-# ======================
-A = X
-for i, layer in enumerate(layers):
-    Z = A @ layer.weights.T + layer.biases
-    if i == len(layers) - 1:
-        A = Z
-    else:
-        A = sigmoid(Z)
+    # ======================
+    # BACKPROP
+    # ======================
+    delta = (y_pred - y_train_oh) / m
 
-y_pred_after = softmax(A)
+    for i in reversed(range(len(layers))):
+        layer = layers[i]
 
-print("Loss AFTER backprop :", cross_entropy(y_onehot, y_pred_after))
+        if i == 0:
+            prev_A = X_train
+        else:
+            prev_A = layers[i - 1].A
+
+        layer.dW = delta.T @ prev_A
+        layer.db = np.sum(delta, axis=0)
+
+        if i > 0:
+            delta = (delta @ layer.weights) * (
+                layers[i - 1].A * (1 - layers[i - 1].A)
+            )
+
+    # ======================
+    # UPDATE
+    # ======================
+    for layer in layers:
+        layer.weights -= lr * layer.dW
+        layer.biases -= lr * layer.db
+
