@@ -46,13 +46,3 @@ def main():
 if __name__ == "__main__":
     main()
 
-# import pandas as pd
-
-# predictions = model.predict(X_test)
-
-# df = pd.DataFrame({
-#     'sample_id': np.arange(len(predictions)),
-#     'prediction': predictions
-# })
-
-# df.to_csv('predictions.csv', index=False)
